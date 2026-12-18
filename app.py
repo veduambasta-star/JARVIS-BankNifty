@@ -112,9 +112,70 @@ for df in [prices, returns, volatility]:
 # SIDEBAR
 # --------------------------------------------------
 
+
 st.sidebar.markdown("## ⚡ J.A.R.V.I.S.")
 st.sidebar.caption("BANK NIFTY INTELLIGENCE SYSTEM")
+
 st.sidebar.divider()
+
+with st.sidebar.expander("📘 PROJECT INFORMATION", expanded=True):
+
+    st.markdown("""
+    <div style="
+        background: #172435;
+        padding: 14px;
+        border-radius: 10px;
+        border-left: 3px solid #00D9FF;
+    ">
+
+    <p style="color:#00D9FF; font-size:12px; font-weight:bold;">
+    PROJECT TITLE
+    </p>
+
+    <p style="font-size:13px; color:#FFFFFF; line-height:1.6;">
+    Multivariate Time Series Forecasting of Bank Nifty and Its
+    Constituents Using Statistical and Deep Learning Techniques
+    </p>
+
+    <hr style="border-color:#34485E;">
+
+    <p style="color:#00D9FF; font-size:12px; font-weight:bold;">
+    SUBMITTED BY
+    </p>
+
+    <p style="color:#FFFFFF; font-size:14px;">
+    Vedansh Ambasta
+    </p>
+
+    <p style="color:#D8E1ED; font-size:12px;">
+    Roll No: 240102069
+    </p>
+
+    <hr style="border-color:#34485E;">
+
+    <p style="color:#00D9FF; font-size:12px; font-weight:bold;">
+    SUBJECT
+    </p>
+
+    <p style="color:#FFFFFF; font-size:14px;">
+    FTBA
+    </p>
+
+    <hr style="border-color:#34485E;">
+
+    <p style="color:#00D9FF; font-size:12px; font-weight:bold;">
+    SUBMITTED TO
+    </p>
+
+    <p style="color:#FFFFFF; font-size:14px;">
+    Santosh Kumar Srivastava
+    </p>
+
+    </div>
+    """, unsafe_allow_html=True)
+
+st.sidebar.divider()
+
 
 page = st.sidebar.radio(
     "NAVIGATION",
