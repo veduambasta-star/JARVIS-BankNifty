@@ -140,7 +140,6 @@ st.sidebar.caption("Models: VAR | GARCH | LSTM | GRU")
 
 st.markdown("""
 <div class="jarvis-header">
-    <div class="jarvis-sub">STARK INDUSTRIES // FINANCIAL INTELLIGENCE</div>
     <h1>⚡ J.A.R.V.I.S.</h1>
     <h3 style="color:#00d9ff !important;">
         BANK NIFTY INTELLIGENCE SYSTEM
