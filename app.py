@@ -102,6 +102,7 @@ gru = load_csv("gru_forecast.csv")
 price_comparison = load_csv("banknifty_price_comparison.csv")
 var_metrics = load_csv("var_metrics.csv")
 garch = load_csv("garch_forecast.csv")
+forecast_comparison = load_csv("banknifty_forecast_comparison.csv")
 
 # Convert date fields
 for df in [prices, returns, volatility]:
@@ -391,6 +392,10 @@ page = st.sidebar.radio(
         "Forecast Engine",
         "Volatility Scanner",
         "Model Comparison",
+        "Actual vs Predicted",
+        "Risk Analytics Centre",
+        "Market Sentiment",
+        "Market Stress Testing",
         "Alert Centre"
     ]
 )
@@ -790,6 +795,253 @@ elif page == "Model Comparison":
         "Both models are marginally worse than the zero-return benchmark (MAE 0.011791; RMSE 0.016512), "
         "so their pooled test results do not demonstrate a meaningful improvement over predicting zero return. "
         "These metrics assess historical test performance, not certainty about future forecasts.")
+
+
+# --------------------------------------------------
+# ACTUAL VS PREDICTED PERFORMANCE
+# --------------------------------------------------
+
+elif page == "Actual vs Predicted":
+
+    st.subheader("◈ ACTUAL VS PREDICTED PERFORMANCE")
+    st.caption("Historical test metrics and the current five-day model price projections.")
+
+    st.markdown("### HISTORICAL OUT-OF-SAMPLE MODEL PERFORMANCE")
+    st.info(
+        "The dashboard data package contains pooled test-set metrics, but does not contain "
+        "the timestamp-aligned actual-versus-predicted test observations. Therefore, the "
+        "metrics below are shown as historical evaluation results, while the chart below "
+        "shows future model projections against the latest available price baseline."
+    )
+
+    perf = pd.DataFrame([
+        {"Model": "Zero-return benchmark", "MAE": 0.011791, "RMSE": 0.016512, "Directional Accuracy (%)": None},
+        {"Model": "LSTM", "MAE": 0.011813, "RMSE": 0.016524, "Directional Accuracy (%)": 49.73},
+        {"Model": "GRU", "MAE": 0.011832, "RMSE": 0.016546, "Directional Accuracy (%)": 49.69},
+    ])
+    p1, p2, p3 = st.columns(3)
+    p1.metric("LSTM TEST MAE", "0.011813")
+    p2.metric("GRU TEST MAE", "0.011832")
+    p3.metric("ZERO-RETURN MAE", "0.011791")
+    st.dataframe(perf, use_container_width=True, hide_index=True)
+    best_mae = perf.loc[perf["MAE"].idxmin(), "Model"]
+    show_interpretation(
+        "HISTORICAL TEST PERFORMANCE",
+        f"The lowest pooled test MAE belongs to the {best_mae} ({perf['MAE'].min():.6f}). "
+        "Both deep-learning models have slightly higher pooled MAE and RMSE than the zero-return benchmark. "
+        "This means the current test results do not establish that LSTM or GRU improves pooled return prediction "
+        "over the simple benchmark. These are historical test metrics, not live performance."
+    )
+
+    st.markdown("### FIVE-DAY PRICE PROJECTION — CURRENT PRICE VS MODEL ESTIMATES")
+    if not price_comparison.empty:
+        pc = price_comparison.copy()
+        required = {"Day", "Current_Price", "LSTM_Predicted_Price", "GRU_Predicted_Price"}
+        if required.issubset(pc.columns):
+            fig = go.Figure()
+            fig.add_trace(go.Scatter(x=pc["Day"], y=pc["Current_Price"], mode="lines+markers",
+                                     name="Latest price baseline", line=dict(dash="dash")))
+            fig.add_trace(go.Scatter(x=pc["Day"], y=pc["LSTM_Predicted_Price"], mode="lines+markers",
+                                     name="LSTM projected price"))
+            fig.add_trace(go.Scatter(x=pc["Day"], y=pc["GRU_Predicted_Price"], mode="lines+markers",
+                                     name="GRU projected price"))
+            fig.update_layout(template="plotly_dark", yaxis_title="Index level / price",
+                              title="Bank Nifty: baseline and model projections")
+            st.plotly_chart(fig, use_container_width=True)
+            last = pc.iloc[-1]
+            base = float(pc["Current_Price"].iloc[0])
+            lret = (float(last["LSTM_Predicted_Price"]) / base - 1) * 100
+            gret = (float(last["GRU_Predicted_Price"]) / base - 1) * 100
+            show_interpretation(
+                "LIVE PROJECTION INTERPRETATION",
+                f"By {last['Day']}, LSTM projects {lret:+.3f}% from the current-price baseline, "
+                f"while GRU projects {gret:+.3f}%. The difference between their projected prices is "
+                f"{abs(float(last['LSTM_Predicted_Price']) - float(last['GRU_Predicted_Price'])):,.2f}. "
+                "These are forecasts, not actual future prices."
+            )
+        else:
+            st.warning("The price comparison file is missing one or more required columns.")
+    else:
+        st.warning("Price projection data is not available.")
+
+
+# --------------------------------------------------
+# RISK ANALYTICS CENTRE
+# --------------------------------------------------
+
+elif page == "Risk Analytics Centre":
+
+    st.subheader("◈ RISK ANALYTICS CENTRE")
+    st.caption("Historical downside risk, return variability and drawdown for the selected instrument.")
+
+    if not returns.empty:
+        risk_tickers = [c for c in returns.columns if c != "Date"]
+        risk_ticker = st.selectbox("Select instrument for risk analysis", risk_tickers, key="risk_ticker")
+        r = pd.to_numeric(returns[risk_ticker], errors="coerce").dropna()
+        if len(r) > 10:
+            confidence = st.select_slider("VaR confidence level", options=[0.90, 0.95, 0.99], value=0.95,
+                                          format_func=lambda x: f"{x:.0%}")
+            q = float(r.quantile(1 - confidence))
+            var_loss = max(0.0, -q * 100)
+            tail = r[r <= q]
+            cvar_loss = max(0.0, -float(tail.mean()) * 100) if not tail.empty else var_loss
+            daily_vol = float(r.std())
+            annual_vol = daily_vol * (252 ** 0.5) * 100
+            annual_return = float(r.mean()) * 252 * 100
+            sharpe = (float(r.mean()) / daily_vol * (252 ** 0.5)) if daily_vol > 0 else float("nan")
+
+            wealth = __import__("numpy").exp(r.cumsum())
+            drawdown = wealth / wealth.cummax() - 1
+            max_dd = float(drawdown.min()) * 100
+
+            a, b, c, d = st.columns(4)
+            a.metric(f"Historical VaR ({confidence:.0%})", f"{var_loss:.2f}%")
+            b.metric(f"Historical CVaR ({confidence:.0%})", f"{cvar_loss:.2f}%")
+            c.metric("Annualised Volatility", f"{annual_vol:.2f}%")
+            d.metric("Maximum Drawdown", f"{max_dd:.2f}%")
+
+            st.markdown("### DRAWDOWN HISTORY")
+            dd_df = pd.DataFrame({"Drawdown (%)": drawdown * 100})
+            if "Date" in returns.columns:
+                dd_df["Date"] = pd.to_datetime(returns.loc[r.index, "Date"], errors="coerce").values
+                fig = px.area(dd_df, x="Date", y="Drawdown (%)", title=f"{risk_ticker} — Historical Drawdown",
+                              template="plotly_dark")
+            else:
+                fig = px.area(dd_df, y="Drawdown (%)", title=f"{risk_ticker} — Historical Drawdown",
+                              template="plotly_dark")
+            st.plotly_chart(fig, use_container_width=True)
+
+            st.markdown("### RETURN DISTRIBUTION AND DOWNSIDE THRESHOLD")
+            hist = px.histogram(x=r * 100, nbins=60, title=f"{risk_ticker} daily returns with VaR threshold",
+                                labels={"x": "Daily return (%)"}, template="plotly_dark")
+            hist.add_vline(x=q * 100, line_dash="dash", annotation_text=f"VaR threshold {q*100:.2f}%")
+            st.plotly_chart(hist, use_container_width=True)
+
+            show_interpretation(
+                "RISK METRICS — HOW TO READ THEM",
+                f"For {risk_ticker}, historical {confidence:.0%} one-day VaR is {var_loss:.2f}%: "
+                f"under the historical-return method, {confidence:.0%} of observed daily returns were above "
+                f"the {q*100:.2f}% return threshold. CVaR is {cvar_loss:.2f}%, the average loss magnitude "
+                f"within observations beyond that threshold. Annualised historical volatility is {annual_vol:.2f}%, "
+                f"annualised mean-return Sharpe ratio (zero risk-free-rate approximation) is {sharpe:.2f}, "
+                f"and maximum historical drawdown is {max_dd:.2f}%. These are historical estimates, not guarantees."
+            )
+        else:
+            st.warning("There are not enough valid return observations for risk calculations.")
+    else:
+        st.warning("Historical return data is unavailable.")
+
+
+# --------------------------------------------------
+# MARKET SENTIMENT INDICATOR
+# --------------------------------------------------
+
+elif page == "Market Sentiment":
+
+    st.subheader("◈ MARKET SENTIMENT INDICATOR")
+    st.caption("A transparent model-based summary of the current five-day forecast, model agreement and forecast volatility.")
+
+    if not integrated.empty:
+        f = integrated.copy()
+        avg = pd.to_numeric(f.get("Average_Return_%"), errors="coerce").dropna()
+        l = pd.to_numeric(f.get("LSTM_Return_%"), errors="coerce")
+        g = pd.to_numeric(f.get("GRU_Return_%"), errors="coerce")
+        vol = pd.to_numeric(f.get("GARCH_Volatility_%"), errors="coerce").dropna()
+
+        mean_forecast = float(avg.mean()) if not avg.empty else 0.0
+        valid = f[["LSTM_Return_%", "GRU_Return_%"]].apply(pd.to_numeric, errors="coerce").dropna()
+        agreement = float(((valid["LSTM_Return_%"] * valid["GRU_Return_%"]) > 0).mean()) if not valid.empty else 0.5
+        mean_vol = float(vol.mean()) if not vol.empty else float("nan")
+
+        # Heuristic score: direction contributes up to 20 points; model agreement up to 15.
+        score = 50 + 20 * __import__("math").tanh(mean_forecast / 0.05) + 30 * (agreement - 0.5)
+        score = max(0, min(100, score))
+        sentiment = "BULLISH" if score >= 60 else "BEARISH" if score <= 40 else "NEUTRAL"
+        sentiment_color = "success" if sentiment == "BULLISH" else "error" if sentiment == "BEARISH" else "info"
+
+        s1, s2, s3 = st.columns(3)
+        s1.metric("SENTIMENT SCORE", f"{score:.1f}/100")
+        s2.metric("MARKET SIGNAL", sentiment)
+        s3.metric("MODEL DIRECTION AGREEMENT", f"{agreement*100:.1f}%")
+        st.progress(int(score))
+        st.markdown("### FIVE-DAY FORECAST SIGNALS")
+        st.dataframe(f[[c for c in ["Day", "LSTM_Return_%", "GRU_Return_%", "Average_Return_%",
+                                    "GARCH_Volatility_%", "Forecast_Direction", "Risk_Category"] if c in f.columns]].round(4),
+                     use_container_width=True, hide_index=True)
+        show_interpretation(
+            "HOW JARVIS CALCULATES SENTIMENT",
+            f"The sentiment score is a heuristic summary, not an independently trained sentiment model. "
+            f"It starts at 50, adjusts by up to 20 points for the mean combined forecast ({mean_forecast:+.4f}%), "
+            f"and by up to 15 points in either direction based on LSTM/GRU directional agreement "
+            f"({agreement*100:.1f}%). The resulting score is {score:.1f}/100 ({sentiment}). "
+            f"Mean forecast annualised volatility over the displayed horizon is {mean_vol:.2f}% "
+            "where available. A bullish label means the model-based signal is positive under this scoring rule; "
+            "it does not predict certainty or constitute a trading recommendation."
+        )
+    else:
+        st.warning("Integrated forecast data is unavailable.")
+
+
+# --------------------------------------------------
+# MARKET STRESS TESTING
+# --------------------------------------------------
+
+elif page == "Market Stress Testing":
+
+    st.subheader("◈ MARKET STRESS TESTING")
+    st.caption("Explore hypothetical price shocks. These are user-defined scenarios, not forecasts.")
+
+    if not prices.empty:
+        stress_tickers = [c for c in prices.columns if c != "Date"]
+        instrument = st.selectbox("Select instrument", stress_tickers, key="stress_ticker")
+        latest_valid = prices[["Date", instrument]].dropna()
+        if not latest_valid.empty:
+            latest_price = float(latest_valid[instrument].iloc[-1])
+            latest_date = pd.to_datetime(latest_valid["Date"].iloc[-1]).date()
+            shock = st.slider("Hypothetical price shock (%)", min_value=-30.0, max_value=20.0,
+                              value=-10.0, step=0.5)
+            stressed_price = latest_price * (1 + shock / 100)
+            change = stressed_price - latest_price
+
+            x1, x2, x3 = st.columns(3)
+            x1.metric("LATEST AVAILABLE PRICE", f"{latest_price:,.2f}")
+            x2.metric("STRESSED PRICE", f"{stressed_price:,.2f}", f"{change:+,.2f}")
+            x3.metric("SCENARIO SHOCK", f"{shock:+.1f}%")
+
+            scenarios = pd.DataFrame({
+                "Scenario": ["Severe crash", "Moderate correction", "User-defined", "Positive shock"],
+                "Shock (%)": [-20.0, -10.0, shock, 10.0]
+            })
+            scenarios["Stressed Price"] = latest_price * (1 + scenarios["Shock (%)"] / 100)
+            fig = px.bar(scenarios, x="Scenario", y="Stressed Price", color="Shock (%)",
+                         title=f"{instrument} — Hypothetical price scenarios",
+                         template="plotly_dark", color_continuous_scale="RdYlGn")
+            st.plotly_chart(fig, use_container_width=True)
+
+            st.markdown("### HISTORICAL TAIL-EVENT CONTEXT")
+            if not returns.empty and instrument in returns.columns:
+                rr = pd.to_numeric(returns[instrument], errors="coerce").dropna()
+                worst_day = float(rr.min() * 100)
+                best_day = float(rr.max() * 100)
+                worst_five = (float(__import__("numpy").exp(rr.rolling(5).sum()).min()) - 1) * 100
+                c1, c2, c3 = st.columns(3)
+                c1.metric("WORST HISTORICAL DAY", f"{worst_day:.2f}%")
+                c2.metric("BEST HISTORICAL DAY", f"{best_day:.2f}%")
+                c3.metric("WORST HISTORICAL 5-DAY PERIOD", f"{worst_five:.2f}%")
+                show_interpretation(
+                    "STRESS SCENARIO INTERPRETATION",
+                    f"The selected scenario applies a {shock:+.1f}% instantaneous shock to the latest available "
+                    f"{instrument} value ({latest_price:,.2f}, dated {latest_date}). The resulting hypothetical "
+                    f"level is {stressed_price:,.2f}, a change of {change:+,.2f}. For historical context, the worst "
+                    f"single-day return in the loaded sample was {worst_day:.2f}% and the worst rolling five-day "
+                    f"compound return was {worst_five:.2f}%. The scenario is a sensitivity exercise and does not "
+                    "estimate the probability of that shock."
+                )
+        else:
+            st.warning("No valid price observation is available for the selected instrument.")
+    else:
+        st.warning("Price history is unavailable.")
+
 
 # --------------------------------------------------
 # ALERT CENTRE
