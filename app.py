@@ -1,3 +1,4 @@
+
 import os
 import pandas as pd
 import streamlit as st
@@ -128,6 +129,50 @@ def show_interpretation(heading, explanation):
         ''' ,
         unsafe_allow_html=True
     )
+
+
+def forecast_table_interpretation(df):
+    """Explain the values currently displayed in the integrated forecast table."""
+    cols = ["Day", "LSTM_Return_%", "GRU_Return_%", "Average_Return_%"]
+    if df.empty or not all(c in df.columns for c in cols):
+        return "Interpretation unavailable: the forecast table does not contain all required columns."
+    data = df[cols].copy()
+    for c in cols[1:]:
+        data[c] = pd.to_numeric(data[c], errors="coerce")
+    data = data.dropna(subset=cols[1:])
+    if data.empty:
+        return "Interpretation unavailable: there are no valid numeric forecast values."
+
+    avg = data["Average_Return_%"]
+    positive, negative, neutral = int((avg > 0).sum()), int((avg < 0).sum()), int((avg == 0).sum())
+    mean_avg = float(avg.mean())
+    mean_lstm = float(data["LSTM_Return_%"].mean())
+    mean_gru = float(data["GRU_Return_%"].mean())
+    opposite = (data["LSTM_Return_%"] * data["GRU_Return_%"] < 0)
+    disagreement_count = int(opposite.sum())
+    gaps = (data["LSTM_Return_%"] - data["GRU_Return_%"]).abs()
+    max_idx = gaps.idxmax()
+    max_gap, max_day = float(gaps.loc[max_idx]), str(data.loc[max_idx, "Day"])
+
+    if mean_avg > 0:
+        overall = f"The average combined forecast return is positive ({mean_avg:.4f}%), indicating a mildly upward model outlook across the displayed horizon."
+    elif mean_avg < 0:
+        overall = f"The average combined forecast return is negative ({mean_avg:.4f}%), indicating a mildly downward model outlook across the displayed horizon."
+    else:
+        overall = "The average combined forecast return is zero, indicating a neutral model outlook across the displayed horizon."
+
+    distribution = f"The combined forecast is positive on {positive} day(s), negative on {negative} day(s)"
+    if neutral:
+        distribution += f", and zero on {neutral} day(s)"
+    distribution += "."
+
+    if disagreement_count:
+        agreement = f"LSTM and GRU predict opposite directions on {disagreement_count} of {len(data)} day(s). Their largest gap is {max_gap:.4f} percentage points on {max_day}, signalling comparatively higher model uncertainty for that day."
+    else:
+        agreement = f"LSTM and GRU agree on the direction across all {len(data)} displayed day(s). Their largest numerical gap is {max_gap:.4f} percentage points on {max_day}."
+
+    return (f"{overall} {distribution} The mean LSTM estimate is {mean_lstm:.4f}% and the mean GRU estimate is {mean_gru:.4f}%. "
+            f"{agreement} These are model estimates, not guaranteed market returns or trading recommendations.")
 
 # --------------------------------------------------
 # SIDEBAR
@@ -309,8 +354,10 @@ if page == "Command Centre":
                 "Average Forecast Return",
                 f"{integrated['Average_Return_%'].mean():.4f}%"
             )
-            show_interpretation("FIVE-DAY FORECAST",
-                "The table compares LSTM and GRU return estimates for each forecast day. Positive values indicate predicted gains and negative values indicate predicted losses. Differences between the models indicate forecast uncertainty; these estimates are not guaranteed returns.")
+            show_interpretation(
+                "WHAT THIS FIVE-DAY FORECAST MEANS",
+                forecast_table_interpretation(integrated)
+            )
 
     st.divider()
 
@@ -430,8 +477,22 @@ elif page == "Forecast Engine":
         )
 
         st.plotly_chart(fig, use_container_width=True)
-        show_interpretation("INTEGRATED GARCH VOLATILITY",
-            "This chart shows annualised volatility estimated for each of the next five trading days. Higher volatility means larger market movements are expected and indicates greater risk. The integrated forecast rises from about 17.89% to 18.21%, below the historical 75th-percentile threshold of approximately 21.29%. This is not a guarantee of calm markets.")
+        selected_values = pd.to_numeric(forecast_df[selected], errors="coerce").dropna()
+        if not selected_values.empty:
+            up_days = int((selected_values > 0).sum())
+            down_days = int((selected_values < 0).sum())
+            mean_return = float(selected_values.mean())
+            peak_idx = selected_values.abs().idxmax()
+            peak_day = str(forecast_df.loc[peak_idx, "Forecast Day"])
+            peak_return = float(selected_values.loc[peak_idx])
+            direction = "positive" if mean_return > 0 else "negative" if mean_return < 0 else "neutral"
+            explanation = (
+                f"For {selected}, the selected {model} model forecasts an average daily return of {mean_return:.4f}%, "
+                f"giving a {direction} average direction. It predicts positive returns on {up_days} day(s) "
+                f"and negative returns on {down_days} day(s). The largest absolute forecast is {peak_return:.4f}% "
+                f"on {peak_day}. Actual market returns may differ from these estimates."
+            )
+            show_interpretation("LIVE INTERPRETATION — SELECTED MODEL AND INSTRUMENT", explanation)
 
         st.markdown("### FORECAST DATA")
         st.dataframe(
