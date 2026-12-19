@@ -396,6 +396,7 @@ page = st.sidebar.radio(
         "Risk Analytics Centre",
         "Market Sentiment",
         "Market Stress Testing",
+        "Python Analysis & Methodology",
         "Alert Centre"
     ]
 )
@@ -1041,6 +1042,378 @@ elif page == "Market Stress Testing":
             st.warning("No valid price observation is available for the selected instrument.")
     else:
         st.warning("Price history is unavailable.")
+
+
+
+# --------------------------------------------------
+# PYTHON ANALYSIS & METHODOLOGY
+# --------------------------------------------------
+
+elif page == "Python Analysis & Methodology":
+
+    st.subheader("◈ PYTHON ANALYSIS & METHODOLOGY")
+    st.caption(
+        "A visual walkthrough of the complete research workflow — from data collection "
+        "and statistical modelling to deep learning, evaluation and AI-powered reporting."
+    )
+
+    st.markdown("""
+    <div style='background:linear-gradient(120deg,#142333,#101722);
+                border-left:3px solid #00D9FF;border-radius:9px;
+                padding:14px 17px;margin-bottom:18px;'>
+      <div style='color:#00D9FF;font-weight:700;letter-spacing:1px;font-size:12px;'>
+        PROJECT OBJECTIVE
+      </div>
+      <div style='color:#D8E1ED;line-height:1.65;margin-top:6px;'>
+        To analyse the interconnected behaviour of Bank Nifty and its constituent stocks,
+        forecast short-term returns, estimate market volatility and convert model outputs
+        into interpretable financial alerts.
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    # Overview cards
+    instruments = [c for c in prices.columns if c != "Date"] if not prices.empty else []
+    observations = len(returns) if not returns.empty else 0
+    first_date = returns["Date"].min().strftime("%d %b %Y") if not returns.empty and "Date" in returns.columns else "N/A"
+    last_date = returns["Date"].max().strftime("%d %b %Y") if not returns.empty and "Date" in returns.columns else "N/A"
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("INSTRUMENTS", f"{len(instruments)}")
+    m2.metric("RETURN OBSERVATIONS", f"{observations:,}")
+    m3.metric("DATA START", first_date)
+    m4.metric("DATA END", last_date)
+
+    st.markdown("### END-TO-END PYTHON WORKFLOW")
+    workflow = [
+        ("01", "Data Collection", "Retrieved historical daily market data for Bank Nifty and 14 banking constituents using Yahoo Finance."),
+        ("02", "Data Cleaning & Preparation", "Aligned instruments on common dates, handled missing observations, calculated log returns and prepared chronological datasets."),
+        ("03", "Exploratory Data Analysis", "Studied price trends, return distributions, volatility patterns and cross-instrument correlations."),
+        ("04", "Stationarity Testing", "Applied Augmented Dickey-Fuller tests to price levels and return series."),
+        ("05", "VAR Modelling", "Estimated multivariate VAR models, selected lag orders and examined stability and residual diagnostics."),
+        ("06", "GARCH Modelling", "Estimated conditional volatility using a GARCH(1,1) model with Student-t innovations and generated volatility forecasts."),
+        ("07", "LSTM & GRU Modelling", "Created 60-day input sequences, trained recurrent neural networks and generated five-day forecasts."),
+        ("08", "Model Evaluation", "Compared forecasts using MAE, RMSE and directional accuracy, including a zero-return benchmark."),
+        ("09", "Integrated Forecast & Alerts", "Combined LSTM, GRU and GARCH outputs and applied deterministic rules to flag model disagreement and risk."),
+        ("10", "AI Automation & Reporting", "Sent structured Python outputs through n8n to Gemini for natural-language interpretation and automated email reporting.")
+    ]
+    for n, title, desc in workflow:
+        with st.container(border=True):
+            a, b = st.columns([0.08, 0.92])
+            a.markdown(f"### `{n}`")
+            b.markdown(f"**{title}**")
+            b.caption(desc)
+
+    st.markdown("### VISUAL EVIDENCE FROM THE ANALYSIS")
+
+    # Coverage visual
+    if not prices.empty:
+        st.markdown("#### 1. Historical price coverage")
+        price_cols = [c for c in prices.columns if c != "Date"]
+        coverage_rows = []
+        for ticker in price_cols:
+            vals = pd.to_numeric(prices[ticker], errors="coerce").dropna()
+            coverage_rows.append({
+                "Instrument": ticker,
+                "Available observations": int(vals.shape[0]),
+                "First available date": prices.loc[vals.index[0], "Date"] if len(vals) and "Date" in prices.columns else None,
+                "Last available date": prices.loc[vals.index[-1], "Date"] if len(vals) and "Date" in prices.columns else None
+            })
+        coverage_df = pd.DataFrame(coverage_rows)
+        fig = px.bar(coverage_df, x="Instrument", y="Available observations",
+                     title="Available adjusted-price observations by instrument",
+                     template="plotly_dark")
+        fig.update_layout(xaxis_tickangle=-45)
+        st.plotly_chart(fig, use_container_width=True)
+        show_interpretation(
+            "DATA COVERAGE",
+            f"The loaded price matrix contains {len(price_cols)} instruments. "
+            f"Observation counts differ across instruments because their historical coverage differs. "
+            f"The multivariate analysis uses the common aligned return dataset ({observations:,} observations, "
+            f"{first_date} to {last_date}) so that the model compares instruments over matching dates."
+        )
+
+    # EDA: price and return
+    if not prices.empty and "^NSEBANK" in prices.columns:
+        st.markdown("#### 2. Bank Nifty historical price trend")
+        fig = px.line(prices, x="Date", y="^NSEBANK",
+                      title="Bank Nifty adjusted closing price",
+                      template="plotly_dark")
+        st.plotly_chart(fig, use_container_width=True)
+        show_interpretation("PRICE TREND",
+            price_interpretation(prices, "^NSEBANK", "Bank Nifty"))
+
+    if not returns.empty and "^NSEBANK" in returns.columns:
+        st.markdown("#### 3. Bank Nifty daily return distribution")
+        bank_returns = pd.to_numeric(returns["^NSEBANK"], errors="coerce").dropna() * 100
+        fig = px.histogram(x=bank_returns, nbins=60,
+                           labels={"x": "Daily log return (%)"},
+                           title="Distribution of Bank Nifty daily log returns",
+                           template="plotly_dark")
+        st.plotly_chart(fig, use_container_width=True)
+        show_interpretation("RETURN DISTRIBUTION",
+            return_distribution_interpretation(returns, "^NSEBANK"))
+
+    if not correlation.empty:
+        st.markdown("#### 4. Cross-instrument correlation")
+        corr = correlation.copy()
+        if "Unnamed: 0" in corr.columns:
+            corr = corr.set_index("Unnamed: 0")
+        corr = corr.apply(pd.to_numeric, errors="coerce")
+        fig = px.imshow(corr, text_auto=".2f", aspect="auto",
+                        color_continuous_scale="RdBu_r", zmin=-1, zmax=1,
+                        title="Correlation matrix of daily returns",
+                        template="plotly_dark")
+        st.plotly_chart(fig, use_container_width=True)
+        show_interpretation("CORRELATION ANALYSIS",
+            "The heatmap shows the strength and direction of linear co-movement between daily returns. "
+            "Values closer to +1 indicate stronger positive co-movement; values near -1 indicate inverse "
+            "movement; values near zero indicate weaker linear association. Correlation does not establish causation.")
+
+    # Stationarity results
+    st.markdown("#### 5. Stationarity testing — ADF")
+    adf_path = load_csv("adf_results.csv")
+    if not adf_path.empty:
+        st.dataframe(adf_path, use_container_width=True, hide_index=True)
+        if {"Ticker", "Price_P_Value", "Return_P_Value"}.issubset(adf_path.columns):
+            adf_plot = adf_path[["Ticker", "Price_P_Value", "Return_P_Value"]].melt(
+                id_vars="Ticker", var_name="Series", value_name="ADF p-value")
+            fig = px.bar(adf_plot, x="Ticker", y="ADF p-value", color="Series",
+                         barmode="group", title="ADF p-values: price levels vs returns",
+                         template="plotly_dark")
+            fig.add_hline(y=0.05, line_dash="dash", annotation_text="5% significance threshold")
+            fig.update_layout(xaxis_tickangle=-45)
+            st.plotly_chart(fig, use_container_width=True)
+            show_interpretation("ADF TEST",
+                "The ADF null hypothesis is that a series contains a unit root. A p-value below 0.05 "
+                "provides evidence against the unit-root null at the 5% level. The project found price levels "
+                "to be non-stationary and daily returns to be stationary. The return series were therefore "
+                "used for the return-based multivariate modelling.")
+    else:
+        st.info("ADF results file is not present in the loaded dataset package.")
+
+    # VAR
+    st.markdown("#### 6. VAR model comparison")
+    if not var_metrics.empty:
+        vm = var_metrics.copy()
+        if {"Ticker", "Model", "MAE", "RMSE"}.issubset(vm.columns):
+            tickers_var = sorted(vm["Ticker"].dropna().unique().tolist())
+            chosen_var = st.selectbox("Instrument for VAR diagnostic comparison",
+                                      tickers_var,
+                                      index=tickers_var.index("^NSEBANK") if "^NSEBANK" in tickers_var else 0,
+                                      key="method_var_ticker")
+            vplot = vm[vm["Ticker"] == chosen_var].melt(
+                id_vars=["Model"], value_vars=["MAE", "RMSE"],
+                var_name="Metric", value_name="Error")
+            fig = px.bar(vplot, x="Model", y="Error", color="Metric", barmode="group",
+                         title=f"VAR(1) vs VAR(2) — {chosen_var}",
+                         template="plotly_dark")
+            st.plotly_chart(fig, use_container_width=True)
+            st.dataframe(vm[vm["Ticker"] == chosen_var], use_container_width=True, hide_index=True)
+            show_interpretation("VAR RESULTS",
+                "MAE and RMSE measure forecast error; lower values indicate smaller errors. "
+                "Directional accuracy measures how often the predicted return direction matched the observed direction. "
+                "The model with the lowest information criterion is not necessarily the one with the lowest "
+                "out-of-sample forecast error. Residual diagnostics should also be considered.")
+    else:
+        st.info("VAR metrics file is not available.")
+
+    # GARCH
+    st.markdown("#### 7. GARCH volatility forecast")
+    if not garch.empty:
+        gcols = [c for c in ["Forecast_Day", "Annualised_Volatility_Percent",
+                             "Daily_Volatility_Percent"] if c in garch.columns]
+        st.dataframe(garch[gcols] if gcols else garch, use_container_width=True, hide_index=True)
+        if "Annualised_Volatility_Percent" in garch.columns:
+            fig = px.line(garch, x="Forecast_Day", y="Annualised_Volatility_Percent",
+                          markers=True, title="Standalone GARCH annualised volatility forecast",
+                          template="plotly_dark")
+            st.plotly_chart(fig, use_container_width=True)
+            vals = pd.to_numeric(garch["Annualised_Volatility_Percent"], errors="coerce").dropna()
+            if not vals.empty:
+                show_interpretation("GARCH OUTPUT",
+                    f"The standalone GARCH forecast ranges from {vals.iloc[0]:.2f}% to {vals.iloc[-1]:.2f}% "
+                    "annualised volatility over the displayed forecast horizon. GARCH models time-varying "
+                    "conditional variance; this is a volatility estimate, not a directional price prediction.")
+
+    # LSTM and GRU forecasts
+    st.markdown("#### 8. LSTM and GRU forecast outputs")
+    if not lstm.empty and not gru.empty:
+        ticker_choices = [c for c in lstm.columns if c != "Unnamed: 0"]
+        if ticker_choices:
+            neural_ticker = st.selectbox("Instrument for neural-network forecast visualisation",
+                                         ticker_choices,
+                                         index=ticker_choices.index("^NSEBANK") if "^NSEBANK" in ticker_choices else 0,
+                                         key="method_neural_ticker")
+            lf = pd.to_numeric(lstm[neural_ticker], errors="coerce")
+            gf = pd.to_numeric(gru[neural_ticker], errors="coerce")
+            days = lstm["Unnamed: 0"] if "Unnamed: 0" in lstm.columns else range(len(lf))
+            neural_df = pd.DataFrame({"Forecast Day": days, "LSTM": lf, "GRU": gf})
+            neural_long = neural_df.melt(id_vars="Forecast Day", var_name="Model", value_name="Forecast return (%)")
+            fig = px.line(neural_long, x="Forecast Day", y="Forecast return (%)", color="Model",
+                          markers=True, title=f"LSTM vs GRU return forecasts — {neural_ticker}",
+                          template="plotly_dark")
+            st.plotly_chart(fig, use_container_width=True)
+            show_interpretation("NEURAL NETWORK OUTPUT",
+                "LSTM and GRU use sequences of prior observations to learn temporal patterns. "
+                "The plotted values are model forecast outputs for the selected instrument. "
+                "Differences between the lines indicate model disagreement; close forecasts indicate stronger "
+                "directional or magnitude agreement, but do not guarantee accuracy.")
+
+    # Model evaluation
+    st.markdown("#### 9. Model evaluation and benchmark")
+    evaluation = pd.DataFrame([
+        {"Model": "Zero-return benchmark", "Pooled test MAE": 0.011791, "Pooled test RMSE": 0.016512},
+        {"Model": "LSTM", "Pooled test MAE": 0.011813, "Pooled test RMSE": 0.016524},
+        {"Model": "GRU", "Pooled test MAE": 0.011832, "Pooled test RMSE": 0.016546}
+    ])
+    fig = px.bar(evaluation.melt(id_vars="Model", var_name="Metric", value_name="Error"),
+                 x="Model", y="Error", color="Metric", barmode="group",
+                 title="Pooled test-set error comparison",
+                 template="plotly_dark")
+    st.plotly_chart(fig, use_container_width=True)
+    st.dataframe(evaluation, use_container_width=True, hide_index=True)
+    show_interpretation("EVALUATION TAKEAWAY",
+        "On pooled test observations, the zero-return benchmark has marginally lower MAE and RMSE than "
+        "the LSTM and GRU results shown here. This is an important baseline finding: model complexity alone "
+        "does not guarantee improved predictive performance. Bank Nifty-only results are slightly different "
+        "and should be interpreted separately from pooled results.")
+
+    # Integrated forecast and alerts
+    st.markdown("#### 10. Integrated forecast and financial alerts")
+    if not integrated.empty:
+        display_cols = [c for c in ["Day", "LSTM_Return_%", "GRU_Return_%",
+                                    "GARCH_Volatility_%", "Average_Return_%",
+                                    "Forecast_Direction", "Risk_Category"] if c in integrated.columns]
+        st.dataframe(integrated[display_cols].round(4), use_container_width=True, hide_index=True)
+        if {"Day", "LSTM_Return_%", "GRU_Return_%", "Average_Return_%"}.issubset(integrated.columns):
+            idf = integrated.melt(id_vars="Day",
+                                  value_vars=["LSTM_Return_%", "GRU_Return_%", "Average_Return_%"],
+                                  var_name="Forecast series", value_name="Return (%)")
+            fig = px.bar(idf, x="Day", y="Return (%)", color="Forecast series", barmode="group",
+                         title="Integrated five-day return forecasts",
+                         template="plotly_dark")
+            st.plotly_chart(fig, use_container_width=True)
+        show_interpretation("INTEGRATION LOGIC",
+            "LSTM and GRU provide return forecasts, while GARCH provides a volatility estimate. "
+            "The average-return column summarises the two neural-network return estimates. "
+            "Alert rules then flag directional disagreement, magnitude deviation and risk category. "
+            "The AI layer explains structured outputs; it does not replace or modify the numerical model results.")
+
+    if not alerts.empty:
+        st.markdown("#### Financial alert output")
+        alert_cols = [c for c in ["Day", "Forecast_Direction", "Risk_Category",
+                                  "Directional_Disagreement", "Magnitude_Disagreement",
+                                  "Final_Alert"] if c in alerts.columns]
+        st.dataframe(alerts[alert_cols] if alert_cols else alerts,
+                     use_container_width=True, hide_index=True)
+
+    # Code examples
+    st.markdown("### PYTHON CODE — CORE RESEARCH LOGIC")
+    st.caption("Expandable code examples for the main stages of the analysis.")
+    code_examples = [
+        ("1. Data collection — Yahoo Finance",
+         """import yfinance as yf
+tickers = ["^NSEBANK", "HDFCBANK.NS", "ICICIBANK.NS",
+           "SBIN.NS", "KOTAKBANK.NS", "AXISBANK.NS"]
+raw = yf.download(tickers, period="max", auto_adjust=True)
+prices = raw["Close"]"""),
+        ("2. Data preparation — common dates and log returns",
+         """prices = prices.sort_index()
+common_prices = prices.dropna()
+log_returns = np.log(common_prices / common_prices.shift(1)).dropna()
+
+# Chronological train / validation / test split
+n = len(log_returns)
+train = log_returns.iloc[:int(n * 0.70)]
+validation = log_returns.iloc[int(n * 0.70):int(n * 0.85)]
+test = log_returns.iloc[int(n * 0.85):]"""),
+        ("3. EDA — correlation and return distribution",
+         """import seaborn as sns
+import matplotlib.pyplot as plt
+
+sns.heatmap(log_returns.corr(), cmap="coolwarm",
+            center=0, annot=False)
+plt.title("Daily return correlation matrix")
+plt.show()"""),
+        ("4. Stationarity — Augmented Dickey-Fuller",
+         """from statsmodels.tsa.stattools import adfuller
+
+for ticker in log_returns.columns:
+    statistic, p_value, *_ = adfuller(log_returns[ticker].dropna())
+    print(ticker, statistic, p_value,
+          "Stationary" if p_value < 0.05 else "Non-stationary")"""),
+        ("5. VAR — lag selection and estimation",
+         """from statsmodels.tsa.api import VAR
+
+var_model = VAR(train)
+lag_selection = var_model.select_order(maxlags=10)
+var_fit = var_model.fit(2)  # selected lag example
+forecast = var_fit.forecast(train.values[-var_fit.k_ar:], steps=5)"""),
+        ("6. GARCH — conditional volatility",
+         """from arch import arch_model
+
+series = (log_returns["^NSEBANK"] * 100).dropna()
+model = arch_model(series, mean="Constant", vol="GARCH",
+                   p=1, q=1, dist="StudentsT")
+garch_fit = model.fit(disp="off")
+vol_forecast = garch_fit.forecast(horizon=5)"""),
+        ("7. LSTM / GRU — sequence modelling",
+         """# X contains 60 past trading days; y contains next 5 days
+model = Sequential([
+    LSTM(64, return_sequences=True,
+         input_shape=(60, number_of_features)),
+    LSTM(32),
+    Dense(5 * number_of_features)
+])
+model.compile(optimizer="adam", loss="mse")
+model.fit(X_train, y_train, validation_data=(X_val, y_val),
+          epochs=50, batch_size=32)"""),
+        ("8. Evaluation — MAE and RMSE",
+         """from sklearn.metrics import mean_absolute_error, mean_squared_error
+import numpy as np
+
+mae = mean_absolute_error(y_true, y_pred)
+rmse = np.sqrt(mean_squared_error(y_true, y_pred))
+directional_accuracy = np.mean(
+    np.sign(y_true) == np.sign(y_pred)
+) * 100"""),
+        ("9. Integrated forecast and deterministic alerts",
+         """average_return = (lstm_return + gru_return) / 2
+model_disagreement = abs(lstm_return - gru_return)
+directional_disagreement = (
+    np.sign(lstm_return) != np.sign(gru_return)
+)
+final_alert = "REVIEW" if directional_disagreement else "MODEL AGREEMENT" """),
+        ("10. AI automation — structured payload",
+         """payload = {
+    "forecast": integrated_forecast,
+    "alerts": financial_alerts
+}
+# Send payload to the n8n webhook.
+# n8n passes structured results to Gemini for explanation
+# and can deliver the generated report through Gmail.""")
+    ]
+    for title, snippet in code_examples:
+        with st.expander(title):
+            st.code(snippet, language="python")
+
+    st.markdown("### MODEL DESIGN AND IMPORTANT LIMITATIONS")
+    st.warning(
+        "The common complete-case multivariate dataset covers approximately 2017-07-12 to 2026-12-16 "
+        "(2,322 daily return observations), although some individual instruments have longer histories. "
+        "The pooled test results shown above are slightly weaker than the zero-return benchmark. "
+        "VAR residual diagnostics indicated remaining autocorrelation and non-normality. "
+        "The stress-testing section uses hypothetical shocks, not probability-calibrated forecasts. "
+        "All forecasts and risk statistics are research estimates, not investment advice."
+    )
+    show_interpretation(
+        "REPRODUCIBILITY NOTE",
+        "The code panels show the core logic used in the research workflow in readable form. "
+        "They are explanatory examples and may require the original notebook's exact preprocessing, "
+        "hyperparameters, package versions and file paths to reproduce every saved result exactly. "
+        "The charts and tables on this page are rendered from the dashboard's loaded project datasets."
+    )
 
 
 # --------------------------------------------------
