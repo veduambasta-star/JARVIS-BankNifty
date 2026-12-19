@@ -131,6 +131,146 @@ def show_interpretation(heading, explanation):
     )
 
 
+
+def numeric_series(df, column):
+    if df.empty or column not in df.columns:
+        return pd.Series(dtype=float)
+    return pd.to_numeric(df[column], errors="coerce").dropna()
+
+
+def price_interpretation(df, column, label="selected instrument"):
+    values = numeric_series(df, column)
+    if len(values) < 2:
+        return f"Not enough valid observations are available to interpret {label}."
+    first, last = float(values.iloc[0]), float(values.iloc[-1])
+    change = (last / first - 1) * 100 if first else 0.0
+    high, low = float(values.max()), float(values.min())
+    trend = "increased" if change > 0 else "decreased" if change < 0 else "remained broadly unchanged"
+    return (f"For {label}, the displayed period begins at {first:,.2f} and ends at {last:,.2f}. "
+            f"The net change is {change:+.2f}%, so the price {trend} over this selected period. "
+            f"The highest displayed value is {high:,.2f} and the lowest is {low:,.2f}. "
+            "The line shows historical movement, not a forecast; sharp rises or falls identify periods of larger price changes.")
+
+
+def return_distribution_interpretation(df, column):
+    values = numeric_series(df, column)
+    if values.empty:
+        return "There are no valid return observations for the selected instrument."
+    mean, median, std = float(values.mean()), float(values.median()), float(values.std())
+    positive, negative = int((values > 0).sum()), int((values < 0).sum())
+    q05, q95 = [float(x) for x in values.quantile([.05, .95])]
+    skew = float(values.skew()) if len(values) > 2 else 0.0
+    return (f"The distribution contains {len(values):,} daily return observations for {column}. "
+            f"The mean is {mean:.4f}% and the median is {median:.4f}%, with a standard deviation of {std:.4f}%. "
+            f"There are {positive:,} positive days and {negative:,} negative days. "
+            f"The central 90% range runs from {q05:.4f}% to {q95:.4f}%. "
+            f"Skewness is {skew:.2f}; a non-zero value indicates asymmetry. Wider tails and extreme bars indicate larger daily movements.")
+
+
+def correlation_interpretation(matrix, selected=None):
+    if matrix.empty:
+        return "Correlation values are not available."
+    corr = matrix.apply(pd.to_numeric, errors="coerce")
+    if selected and selected in corr.columns:
+        vals = corr[selected].drop(labels=[selected], errors="ignore").dropna()
+        if vals.empty:
+            return f"No valid pairwise correlations are available for {selected}."
+        strongest_pos = vals.idxmax()
+        strongest_neg = vals.idxmin()
+        return (f"For {selected}, the strongest positive relationship in the displayed matrix is with {strongest_pos} "
+                f"({vals[strongest_pos]:.3f}); the weakest/most negative is with {strongest_neg} ({vals[strongest_neg]:.3f}). "
+                "Values closer to +1 indicate stronger positive co-movement, values closer to -1 indicate movement in opposite directions, "
+                "and values near 0 indicate weak linear association. Correlation does not establish causation.")
+    upper = corr.where(~(pd.DataFrame([[False if i == j else j < i for j in range(len(corr.columns))]
+                                      for i in range(len(corr.columns))], index=corr.index, columns=corr.columns)))
+    pairs = upper.stack().dropna()
+    if pairs.empty:
+        return "The matrix does not contain enough valid pairwise values for interpretation."
+    hi, lo = pairs.idxmax(), pairs.idxmin()
+    return (f"The strongest positive pair is {hi[0]} and {hi[1]} ({pairs.max():.3f}); "
+            f"the most negative pair is {lo[0]} and {lo[1]} ({pairs.min():.3f}). "
+            "Positive values indicate co-movement, negative values indicate opposite movement, and values near zero indicate weak linear association. "
+            "Correlation does not prove causation.")
+
+
+def var_interpretation(df, ticker):
+    if df.empty or not {"Model", "MAE", "RMSE"}.issubset(df.columns):
+        return "VAR comparison metrics are not available in the expected format."
+    d = df.copy()
+    for c in ["MAE", "RMSE"]:
+        d[c] = pd.to_numeric(d[c], errors="coerce")
+    d = d.dropna(subset=["MAE", "RMSE"])
+    if d.empty:
+        return "No valid VAR error metrics are available for this instrument."
+    best_mae = d.loc[d["MAE"].idxmin()]
+    best_rmse = d.loc[d["RMSE"].idxmin()]
+    return (f"For {ticker}, {best_mae['Model']} has the lowest MAE ({best_mae['MAE']:.6f}), "
+            f"while {best_rmse['Model']} has the lowest RMSE ({best_rmse['RMSE']:.6f}). "
+            "Lower MAE means smaller average absolute errors; lower RMSE means smaller errors overall while penalising large misses more heavily. "
+            "If the metrics favour different models, the preferred model depends on which error behaviour matters most.")
+
+
+def volatility_interpretation(df):
+    if df.empty or "GARCH_Volatility_%" not in df.columns:
+        return "The integrated volatility forecast is unavailable."
+    v = numeric_series(df, "GARCH_Volatility_%")
+    if v.empty:
+        return "No valid volatility forecasts are available."
+    first, last = float(v.iloc[0]), float(v.iloc[-1])
+    change = last - first
+    trend = "rising" if change > 0 else "falling" if change < 0 else "stable"
+    risk_counts = df["Risk_Category"].value_counts().to_dict() if "Risk_Category" in df.columns else {}
+    risk_text = ", ".join(f"{k}: {v}" for k, v in risk_counts.items()) if risk_counts else "risk categories not supplied"
+    return (f"The displayed annualised volatility forecast starts at {first:.2f}% and ends at {last:.2f}%, "
+            f"showing a {trend} pattern over the forecast horizon (change: {change:+.2f} percentage points). "
+            f"Risk-category distribution: {risk_text}. Higher volatility means wider expected return fluctuations, not necessarily a price decline. "
+            "These are model-based risk estimates, not certainty about future market conditions.")
+
+
+def price_comparison_interpretation(df):
+    required = {"LSTM_Predicted_Price", "GRU_Predicted_Price"}
+    if df.empty or not required.issubset(df.columns):
+        return "The LSTM-versus-GRU predicted-price comparison is unavailable."
+    a, b = numeric_series(df, "LSTM_Predicted_Price"), numeric_series(df, "GRU_Predicted_Price")
+    n = min(len(a), len(b))
+    if n == 0:
+        return "No valid predicted prices are available for comparison."
+    a, b = a.iloc[:n], b.iloc[:n]
+    gap = (a - b).abs()
+    return (f"Across {n} forecast day(s), the average absolute price gap between LSTM and GRU is {gap.mean():,.2f}; "
+            f"the largest gap is {gap.max():,.2f}. On the final displayed day, LSTM estimates {a.iloc[-1]:,.2f} "
+            f"and GRU estimates {b.iloc[-1]:,.2f}. A smaller gap indicates closer model estimates, while a larger gap indicates greater model disagreement. "
+            "Agreement does not guarantee accuracy.")
+
+
+def alerts_interpretation(df):
+    if df.empty:
+        return "No alert records match the current selection."
+    total = len(df)
+    direction_col = "Directional_Disagreement"
+    disagreement = int(df[direction_col].fillna(False).astype(bool).sum()) if direction_col in df.columns else 0
+    risk = df["Risk_Category"].value_counts().to_dict() if "Risk_Category" in df.columns else {}
+    risk_text = ", ".join(f"{k}: {v}" for k, v in risk.items()) if risk else "risk categories unavailable"
+    return (f"The current view contains {total} alert record(s), of which {disagreement} flag directional disagreement between LSTM and GRU. "
+            f"Risk-category breakdown: {risk_text}. Disagreement means the models point in different return directions; it is a prompt to review uncertainty, "
+            "not a buy/sell instruction.")
+
+
+def performance_interpretation(df, model_label="model"):
+    if df.empty:
+        return f"No {model_label} performance results are available."
+    cols = [c for c in ["MAE", "RMSE", "Directional_Accuracy"] if c in df.columns]
+    if not cols:
+        return f"The {model_label} results do not contain recognised performance metrics."
+    parts = []
+    for c in cols:
+        vals = numeric_series(df, c)
+        if not vals.empty:
+            parts.append(f"{c.replace('_', ' ')} ranges from {vals.min():.6f} to {vals.max():.6f}")
+    return (f"The displayed {model_label} results show " + "; ".join(parts) +
+            ". For MAE and RMSE, lower values indicate smaller forecast errors; for directional accuracy, higher percentages indicate more correct direction calls. "
+            "Compare models on the same test sample and scale.")
+
 def forecast_table_interpretation(df):
     """Explain the values currently displayed in the integrated forecast table."""
     cols = ["Day", "LSTM_Return_%", "GRU_Return_%", "Average_Return_%"]
@@ -295,6 +435,13 @@ if page == "Command Centre":
         c2.metric("INSTRUMENTS", len(tickers))
         c3.metric("HISTORICAL OBSERVATIONS", f"{len(prices):,}")
         c4.metric("LATEST DATA DATE", latest_date.strftime("%d %b %Y"))
+        show_interpretation(
+            "MARKET SNAPSHOT — KEY FIGURES",
+            f"The latest available Bank Nifty observation is dated {latest_date:%d %b %Y}, "
+            f"with a displayed index level of {latest_price:,.2f}. "
+            f"The price dataset currently contains {len(prices):,} date row(s) and {len(tickers)} instrument column(s). "
+            "These figures describe the loaded historical dataset; they are not live exchange quotes."
+        )
 
     st.divider()
 
@@ -335,7 +482,7 @@ if page == "Command Centre":
                 )
                 st.plotly_chart(fig, use_container_width=True)
                 show_interpretation("HISTORICAL PRICE",
-                    "This chart tracks Bank Nifty's adjusted closing level over the selected dates. An upward slope indicates a historical rise, while a downward slope indicates a decline. Sharp movements highlight periods of stronger market activity. Past performance does not guarantee future direction.")
+                    price_interpretation(filtered, "^NSEBANK", "Bank Nifty"))
 
     with right:
         st.markdown("### FIVE-DAY FORECAST")
@@ -350,10 +497,16 @@ if page == "Command Centre":
                 hide_index=True
             )
 
+            avg_forecast = pd.to_numeric(integrated["Average_Return_%"], errors="coerce").dropna()
+            avg_forecast_value = float(avg_forecast.mean()) if not avg_forecast.empty else float("nan")
             st.metric(
                 "Average Forecast Return",
-                f"{integrated['Average_Return_%'].mean():.4f}%"
+                f"{avg_forecast_value:.4f}%" if pd.notna(avg_forecast_value) else "N/A"
             )
+            show_interpretation("AVERAGE FORECAST RETURN — METRIC",
+                f"The displayed metric is the arithmetic mean of the Average_Return_% values across {len(avg_forecast)} forecast day(s): "
+                f"{avg_forecast_value:.4f}%. A positive value indicates a positive average model estimate over this horizon; "
+                "a negative value indicates a negative average estimate. It is not a guaranteed realised return.")
             show_interpretation(
                 "WHAT THIS FIVE-DAY FORECAST MEANS",
                 forecast_table_interpretation(integrated)
@@ -372,8 +525,7 @@ if page == "Command Centre":
             use_container_width=True,
             hide_index=True
         )
-        show_interpretation("LIVE MODEL ALERTS",
-            "These alerts combine forecast direction, volatility-based risk category and model warnings. Directional disagreement means LSTM and GRU predict opposite return signs. Such days deserve closer review. Risk labels follow the project's predefined thresholds and are not trading signals.")
+        show_interpretation("LIVE MODEL ALERTS", alerts_interpretation(alerts))
 
 # --------------------------------------------------
 # MARKET EXPLORER
@@ -399,7 +551,7 @@ elif page == "Market Explorer":
         fig.update_traces(line_color="#00d9ff")
         st.plotly_chart(fig, use_container_width=True)
         show_interpretation("HISTORICAL ADJUSTED PRICE",
-            "This chart shows the selected instrument's historical adjusted-price movement. The overall direction helps identify broad trends, while sudden movements may reflect market-wide or company-specific developments. Price levels alone do not measure risk or explain the cause of a movement.")
+            price_interpretation(prices, selected, selected))
 
         if not returns.empty:
             st.markdown("### Daily Return Distribution")
@@ -412,8 +564,8 @@ elif page == "Market Explorer":
                 template="plotly_dark"
             )
             st.plotly_chart(fig2, use_container_width=True)
-            show_interpretation("CORRELATION MATRIX",
-                "Each cell measures the strength and direction of the linear relationship between two instruments' daily returns. Values near +1 indicate strong positive co-movement, values near -1 indicate opposite movement, and values near 0 indicate weak linear association. Bank Nifty correlations were about 0.834 with ICICI Bank, 0.799 with HDFC Bank and 0.786 with Axis Bank. Correlation does not prove causation.")
+            show_interpretation("DAILY RETURN DISTRIBUTION",
+                return_distribution_interpretation(returns, selected))
 
     if not correlation.empty:
         st.markdown("### CORRELATION MATRIX")
@@ -429,8 +581,8 @@ elif page == "Market Explorer":
             template="plotly_dark"
         )
         st.plotly_chart(fig3, use_container_width=True)
-        show_interpretation("LSTM/GRU RETURN FORECAST",
-            "This chart displays the selected model's estimated returns for the selected instrument over the next five trading days. Bars above zero indicate predicted positive returns; bars below zero indicate predicted negative returns. Distance from zero indicates estimated magnitude. Actual returns may differ.")
+        show_interpretation("CORRELATION MATRIX",
+            correlation_interpretation(corr))
 
 # --------------------------------------------------
 # FORECAST ENGINE
@@ -500,6 +652,8 @@ elif page == "Forecast Engine":
             use_container_width=True,
             hide_index=True
         )
+        show_interpretation("FORECAST TABLE — SELECTED INSTRUMENT",
+            explanation)
 
     if not price_comparison.empty:
         st.markdown("### BANK NIFTY — PREDICTED PRICE COMPARISON")
@@ -526,8 +680,8 @@ elif page == "Forecast Engine":
         )
 
         st.plotly_chart(fig2, use_container_width=True)
-        show_interpretation("VAR MODEL COMPARISON",
-            "The chart compares VAR(1) and VAR(2) using MAE and RMSE for the selected instrument. Lower values indicate smaller forecast errors. RMSE penalises large errors more heavily than MAE. A model may perform better on one metric and not the other, so consider both.")
+        show_interpretation("PREDICTED PRICE COMPARISON",
+            price_comparison_interpretation(price_comparison))
 
 # --------------------------------------------------
 # VOLATILITY SCANNER
@@ -558,6 +712,8 @@ elif page == "Volatility Scanner":
             use_container_width=True,
             hide_index=True
         )
+        show_interpretation("INTEGRATED VOLATILITY FORECAST",
+            volatility_interpretation(integrated))
 
     if not garch.empty:
         st.markdown("### Separate GARCH Model Output")
@@ -567,8 +723,18 @@ elif page == "Volatility Scanner":
             "the integrated forecast."
         )
         st.dataframe(garch, use_container_width=True, hide_index=True)
-        show_interpretation("STANDALONE GARCH OUTPUT — DATA NOTE",
-            "This is the separate standalone GARCH CSV output. It differs from the later integrated forecast and is displayed separately. Treat it as a separate model run; do not combine its values with the integrated series without verifying the source data and model parameters.")
+        garch_numeric = garch.select_dtypes(include="number")
+        garch_details = (
+            " Numeric columns: " + "; ".join(
+                f"{col} ranges from {garch_numeric[col].min():.4f} to {garch_numeric[col].max():.4f}"
+                for col in garch_numeric.columns if garch_numeric[col].notna().any()
+            ) + "."
+        ) if not garch_numeric.empty else ""
+        show_interpretation("STANDALONE GARCH OUTPUT",
+            f"The standalone GARCH table contains {len(garch):,} row(s) and {len(garch.columns)} column(s)." +
+            garch_details +
+            " Read each field using its stated unit (for example, variance and volatility are not interchangeable). "
+            "This is a separate model run from the integrated forecast, so do not combine the two outputs without checking their dates, units and model parameters.")
 
 # --------------------------------------------------
 # MODEL COMPARISON
@@ -604,6 +770,8 @@ elif page == "Model Comparison":
             use_container_width=True,
             hide_index=True
         )
+        show_interpretation("VAR MODEL COMPARISON",
+            var_interpretation(selected_metrics, ticker))
 
     st.markdown("### LSTM VS GRU")
 
@@ -616,7 +784,12 @@ elif page == "Model Comparison":
         "GRU directional accuracy: 49.69%"
     )
     show_interpretation("LSTM VS GRU — TEST RESULTS",
-        "Across pooled test observations for all 15 instruments and five forecast horizons, LSTM performed marginally better than GRU on MAE, RMSE and directional accuracy. However, both were slightly worse than the zero-return benchmark (MAE 0.011791; RMSE 0.016512), and directional accuracy was close to 50%. This indicates limited predictive improvement; the models should not be described as highly accurate.")
+        "The figures shown above are pooled test-set results. " +
+        "LSTM test MAE is 0.011813 versus GRU 0.011832; LSTM RMSE is 0.016524 versus GRU 0.016546. " +
+        "Directional accuracy is 49.73% for LSTM and 49.69% for GRU. " +
+        "Both models are marginally worse than the zero-return benchmark (MAE 0.011791; RMSE 0.016512), "
+        "so their pooled test results do not demonstrate a meaningful improvement over predicting zero return. "
+        "These metrics assess historical test performance, not certainty about future forecasts.")
 
 # --------------------------------------------------
 # ALERT CENTRE
@@ -650,7 +823,7 @@ elif page == "Alert Centre":
             hide_index=True
         )
         show_interpretation("FILTERED ALERTS",
-            "This table displays alerts matching the selected risk category. Directional disagreement means LSTM and GRU forecast opposite return signs. High model deviation indicates a larger difference between their estimates. These flags identify forecasts for review, not buy or sell recommendations.")
+            alerts_interpretation(filtered_alerts))
 
         st.markdown("### ALERT SUMMARY")
 
@@ -673,6 +846,12 @@ elif page == "Alert Centre":
                 ).sum()
             )
         )
+        show_interpretation("ALERT SUMMARY — WHAT THE COUNTS MEAN",
+            f"There are {len(alerts)} total alert record(s). "
+            f"{int(alerts['Directional_Disagreement'].fillna(False).astype(bool).sum()) if 'Directional_Disagreement' in alerts.columns else 0} "
+            "record(s) flag directional disagreement. "
+            f"{int(alerts['Final_Alert'].str.contains('HIGH MODEL DEVIATION', case=False, na=False).sum()) if 'Final_Alert' in alerts.columns else 0} "
+            "record(s) flag high model deviation. These counts summarise model warnings and should be interpreted alongside the forecast and volatility outputs.")
 
 # --------------------------------------------------
 # FOOTER
