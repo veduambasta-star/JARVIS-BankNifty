@@ -1,4 +1,3 @@
-
 import os
 import pandas as pd
 import streamlit as st
@@ -107,6 +106,28 @@ garch = load_csv("garch_forecast.csv")
 for df in [prices, returns, volatility]:
     if "Date" in df.columns:
         df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+
+
+# --------------------------------------------------
+# INTERPRETATION PANEL
+# --------------------------------------------------
+def show_interpretation(heading, explanation):
+    st.markdown(
+        f'''
+        <div style='background:linear-gradient(120deg,#142333,#101722);
+                    border-left:3px solid #00D9FF;border-radius:9px;
+                    padding:13px 16px;margin:4px 0 18px 0;'>
+            <div style='color:#00D9FF;font-size:12px;font-weight:700;
+                        letter-spacing:1px;margin-bottom:6px;'>
+                ◈ {heading}
+            </div>
+            <div style='color:#D8E1ED;font-size:13px;line-height:1.65;'>
+                {explanation}
+            </div>
+        </div>
+        ''' ,
+        unsafe_allow_html=True
+    )
 
 # --------------------------------------------------
 # SIDEBAR
@@ -268,6 +289,8 @@ if page == "Command Centre":
                     hovermode="x unified"
                 )
                 st.plotly_chart(fig, use_container_width=True)
+                show_interpretation("HISTORICAL PRICE",
+                    "This chart tracks Bank Nifty's adjusted closing level over the selected dates. An upward slope indicates a historical rise, while a downward slope indicates a decline. Sharp movements highlight periods of stronger market activity. Past performance does not guarantee future direction.")
 
     with right:
         st.markdown("### FIVE-DAY FORECAST")
@@ -286,6 +309,8 @@ if page == "Command Centre":
                 "Average Forecast Return",
                 f"{integrated['Average_Return_%'].mean():.4f}%"
             )
+            show_interpretation("FIVE-DAY FORECAST",
+                "The table compares LSTM and GRU return estimates for each forecast day. Positive values indicate predicted gains and negative values indicate predicted losses. Differences between the models indicate forecast uncertainty; these estimates are not guaranteed returns.")
 
     st.divider()
 
@@ -300,6 +325,8 @@ if page == "Command Centre":
             use_container_width=True,
             hide_index=True
         )
+        show_interpretation("LIVE MODEL ALERTS",
+            "These alerts combine forecast direction, volatility-based risk category and model warnings. Directional disagreement means LSTM and GRU predict opposite return signs. Such days deserve closer review. Risk labels follow the project's predefined thresholds and are not trading signals.")
 
 # --------------------------------------------------
 # MARKET EXPLORER
@@ -324,6 +351,8 @@ elif page == "Market Explorer":
         )
         fig.update_traces(line_color="#00d9ff")
         st.plotly_chart(fig, use_container_width=True)
+        show_interpretation("HISTORICAL ADJUSTED PRICE",
+            "This chart shows the selected instrument's historical adjusted-price movement. The overall direction helps identify broad trends, while sudden movements may reflect market-wide or company-specific developments. Price levels alone do not measure risk or explain the cause of a movement.")
 
         if not returns.empty:
             st.markdown("### Daily Return Distribution")
@@ -336,6 +365,8 @@ elif page == "Market Explorer":
                 template="plotly_dark"
             )
             st.plotly_chart(fig2, use_container_width=True)
+            show_interpretation("CORRELATION MATRIX",
+                "Each cell measures the strength and direction of the linear relationship between two instruments' daily returns. Values near +1 indicate strong positive co-movement, values near -1 indicate opposite movement, and values near 0 indicate weak linear association. Bank Nifty correlations were about 0.834 with ICICI Bank, 0.799 with HDFC Bank and 0.786 with Axis Bank. Correlation does not prove causation.")
 
     if not correlation.empty:
         st.markdown("### CORRELATION MATRIX")
@@ -351,6 +382,8 @@ elif page == "Market Explorer":
             template="plotly_dark"
         )
         st.plotly_chart(fig3, use_container_width=True)
+        show_interpretation("LSTM/GRU RETURN FORECAST",
+            "This chart displays the selected model's estimated returns for the selected instrument over the next five trading days. Bars above zero indicate predicted positive returns; bars below zero indicate predicted negative returns. Distance from zero indicates estimated magnitude. Actual returns may differ.")
 
 # --------------------------------------------------
 # FORECAST ENGINE
@@ -397,6 +430,8 @@ elif page == "Forecast Engine":
         )
 
         st.plotly_chart(fig, use_container_width=True)
+        show_interpretation("INTEGRATED GARCH VOLATILITY",
+            "This chart shows annualised volatility estimated for each of the next five trading days. Higher volatility means larger market movements are expected and indicates greater risk. The integrated forecast rises from about 17.89% to 18.21%, below the historical 75th-percentile threshold of approximately 21.29%. This is not a guarantee of calm markets.")
 
         st.markdown("### FORECAST DATA")
         st.dataframe(
@@ -430,6 +465,8 @@ elif page == "Forecast Engine":
         )
 
         st.plotly_chart(fig2, use_container_width=True)
+        show_interpretation("VAR MODEL COMPARISON",
+            "The chart compares VAR(1) and VAR(2) using MAE and RMSE for the selected instrument. Lower values indicate smaller forecast errors. RMSE penalises large errors more heavily than MAE. A model may perform better on one metric and not the other, so consider both.")
 
 # --------------------------------------------------
 # VOLATILITY SCANNER
@@ -469,6 +506,8 @@ elif page == "Volatility Scanner":
             "the integrated forecast."
         )
         st.dataframe(garch, use_container_width=True, hide_index=True)
+        show_interpretation("STANDALONE GARCH OUTPUT — DATA NOTE",
+            "This is the separate standalone GARCH CSV output. It differs from the later integrated forecast and is displayed separately. Treat it as a separate model run; do not combine its values with the integrated series without verifying the source data and model parameters.")
 
 # --------------------------------------------------
 # MODEL COMPARISON
@@ -515,6 +554,8 @@ elif page == "Model Comparison":
         "LSTM directional accuracy: 49.73% | "
         "GRU directional accuracy: 49.69%"
     )
+    show_interpretation("LSTM VS GRU — TEST RESULTS",
+        "Across pooled test observations for all 15 instruments and five forecast horizons, LSTM performed marginally better than GRU on MAE, RMSE and directional accuracy. However, both were slightly worse than the zero-return benchmark (MAE 0.011791; RMSE 0.016512), and directional accuracy was close to 50%. This indicates limited predictive improvement; the models should not be described as highly accurate.")
 
 # --------------------------------------------------
 # ALERT CENTRE
@@ -547,6 +588,8 @@ elif page == "Alert Centre":
             use_container_width=True,
             hide_index=True
         )
+        show_interpretation("FILTERED ALERTS",
+            "This table displays alerts matching the selected risk category. Directional disagreement means LSTM and GRU forecast opposite return signs. High model deviation indicates a larger difference between their estimates. These flags identify forecasts for review, not buy or sell recommendations.")
 
         st.markdown("### ALERT SUMMARY")
 
